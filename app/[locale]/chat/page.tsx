@@ -17,25 +17,51 @@ type ChatMessage = {
   content: string;
 };
 
+function useBackendHealth(onSuccess: () => void, onFail: () => void) {
+  const isHealthCheckingRef = useRef(true);
+
+  const checkBackend = async () => {
+    const res = await fetch("/api/health", {
+      signal: AbortSignal.timeout(5000),
+    });
+    if (res.ok) {
+      isHealthCheckingRef.current = false;
+      onSuccess();
+    } else {
+      onFail();
+    }
+  };
+
+  useEffect(() => {
+    checkBackend();
+  }, []);
+
+  return isHealthCheckingRef;
+}
+
 export default function Chat() {
   const configText = useConfig().chat.text;
   const [isMovieMode, setIsMovieMode] = useState(false);
   const [isFastForwarding, setIsFastForwarding] = useState(true);
 
-  const [userInput, setUserInput] = useState("");
-  const [readOnly, setReadOnly] = useState(false);
-  const [name, setName] = useState(configText.userName);
+  const [name, setName] = useState(configText.systemName);
+  const [userInput, setUserInput] = useState(configText.healthCheckingText);
   const [messages, setMessages] = useState<ChatMessage[]>([
     { role: "system", content: configText.systemPrompt },
   ]);
+
+  const [readOnly, setReadOnly] = useState(true);
   const [isClickable, setIsClickable] = useState(false);
   const [textareaKey, setTextareaKey] = useState(0);
 
   const lineIteratorRef = useRef<AsyncIterableIterator<string> | null>(null);
+  const scrollRef = useRef<HTMLUListElement>(null);
   const isFastForwardingRef = useRef(false);
   const allowNextLineClick = useRef(false);
-
-  const scrollRef = useRef<HTMLUListElement>(null);
+  const isHealthCheckingRef = useBackendHealth(
+    () => backToUserInput(),
+    () => setAnimatedUserInput(configText.healthCheckFailedText),
+  );
 
   const timeout = 400;
 
@@ -50,7 +76,7 @@ export default function Chat() {
     } else if (role === "assistant") {
       return configText.cyreneName;
     } else {
-      return "δ-me13";
+      return configText.systemName;
     }
   };
 
@@ -114,7 +140,9 @@ export default function Chat() {
 
   useEffect(() => {
     isFastForwardingRef.current = isFastForwarding;
-    startFastForwardingLoop(timeout);
+    if (!isHealthCheckingRef.current) {
+      startFastForwardingLoop(timeout);
+    }
   }, [isFastForwarding]);
 
   const handleEnterKeyDown = async (
@@ -138,7 +166,7 @@ export default function Chat() {
     setMessages(nextMessages);
 
     try {
-      setName("δ-me13");
+      setName(configText.systemName);
       setAnimatedUserInput(configText.sendingMessageText);
 
       const response = await fetch("/api/chat", {
@@ -198,10 +226,16 @@ export default function Chat() {
           ref={scrollRef}
           className="flex-8 overflow-y-auto flex flex-col h-full p-2 items-center space-y-2 transition-opacity duration-300 ease-in-out"
           style={{
-            opacity: isMovieMode ? 0 : 100,
+            opacity: isMovieMode ? 0 : 1,
             pointerEvents: isMovieMode ? "none" : "auto",
           }}
         >
+          <p className="w-full md:w-3/4 xl:w-3/5 text-neutral-300">
+            {configText.disclaimer}
+          </p>
+          <p className="w-full md:w-3/4 xl:w-3/5 text-neutral-300">
+            {configText.privacy}
+          </p>
           {messages.map((message, index) =>
             message.content.split("\n").map((line, subIndex) => (
               <li
@@ -218,17 +252,28 @@ export default function Chat() {
           )}
         </ul>
         <div
-          className="flex-3 flex flex-col h-full items-center bg-linear-to-t from-black/60 via-black/20 to-transparent"
+          className="flex-3 flex flex-col h-full items-center p-1 bg-linear-to-t from-black/70 to-transparent space-y-1"
           style={{ cursor: isClickable ? "pointer" : "auto" }}
           onClick={handleChatClick}
         >
-          <div className="text-2xl xl:text-3xl text-yellow-100 mt-2">
-            {name}
-          </div>
-          <div className="bg-yellow-50 h-px w-11/12 md:w-3/4 my-1" />
+          <svg viewBox="0 0 100 20" className="h-10 w-full">
+            <text
+              x="50%"
+              y="50%"
+              textAnchor="middle"
+              dominantBaseline="central"
+              paintOrder="stroke"
+              fill="currentColor"
+              strokeWidth={1}
+              className="font-bold text-yellow-100 stroke-neutral-900/70"
+            >
+              {name}
+            </text>
+          </svg>
+          <div className="bg-yellow-50 h-px w-11/12 md:w-3/4" />
           <textarea
             key={textareaKey}
-            className={`flex-1 text-lg xl:text-xl w-11/12 mb-1 md:w-3/4 resize-none text-center outline-none overflow-y-auto fade-in-on-mount`}
+            className="flex-1 text-lg xl:text-xl w-11/12 md:w-3/4 resize-none text-center outline-none overflow-y-auto fade-in-on-mount text-shadow-2xs placeholder:text-neutral-100/70"
             style={{ cursor: "inherit" }}
             placeholder={configText.placeholderText}
             value={userInput}
@@ -237,12 +282,12 @@ export default function Chat() {
             readOnly={readOnly}
           />
           {isFastForwarding ? (
-            <i className="text-sm mb-1 fade-in-half-on-mount">
+            <i className="text-sm fade-in-half-on-mount">
               {configText.autoPlayEnabledHint}
             </i>
           ) : (
             isClickable && (
-              <i className="text-sm mb-1 fade-in-half-on-mount">
+              <i className="text-sm fade-in-half-on-mount">
                 {configText.clickToProceedHint}
               </i>
             )
@@ -263,7 +308,7 @@ function BackgroundImage({
   return (
     <div
       className="fixed inset-0 -z-10 overflow-hidden transition-all duration-500 ease-in-out"
-      style={{ opacity: visible ? 100 : 0 }}
+      style={{ opacity: visible ? 1 : 0 }}
     >
       <div
         className={`absolute inset-0 transition-all duration-500 ease-in-out ${
@@ -275,12 +320,12 @@ function BackgroundImage({
           alt=""
           fill
           placeholder="blur"
-          className="object-cover"
+          className="object-cover object-[70%_50%]"
         />
       </div>
       <div
-        className="absolute inset-0 bg-black/60 transition-opacity duration-500 ease-in-out"
-        style={{ opacity: blurred ? 100 : 0 }}
+        className="absolute inset-0 bg-black transition-opacity duration-500 ease-in-out"
+        style={{ opacity: blurred ? 0.7 : 0.2 }}
       />
     </div>
   );

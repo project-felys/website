@@ -50,7 +50,9 @@ export default function Compiler() {
       compileWorkerRef.current.terminate();
     }
 
-    const worker = new Worker(new URL("@/workers/compile.ts", import.meta.url));
+    const worker = new Worker(
+      new URL("@/lib/workers/compile.ts", import.meta.url),
+    );
     compileWorkerRef.current = worker;
     setIsCompiling(true);
 
@@ -103,7 +105,9 @@ export default function Compiler() {
       executeWorkerRef.current.terminate();
     }
 
-    const worker = new Worker(new URL("@/workers/execute.ts", import.meta.url));
+    const worker = new Worker(
+      new URL("@/lib/workers/execute.ts", import.meta.url),
+    );
     executeWorkerRef.current = worker;
     setIsExecuting(true);
 
@@ -175,7 +179,7 @@ export default function Compiler() {
         <div className="h-full flex items-center justify-center">
           <ul className="max-h-2/3 w-full flex flex-col items-center space-y-4 overflow-auto">
             {codebase.programs.map((value, key) => (
-              <li key={key} className="w-64 text-lgfont-bold text-neutral-300">
+              <li key={key} className="w-64 text-lg font-bold text-neutral-300">
                 <button
                   className={`p-2 w-full  border-neutral-800 border-x-3 ${
                     codebase.cursor === key
@@ -288,7 +292,7 @@ function BackgroundImage({ visible }: { visible: boolean }) {
   return (
     <div
       className="fixed inset-0 -z-10 overflow-hidden transition-all duration-300 ease-in-out"
-      style={{ opacity: visible ? 100 : 0 }}
+      style={{ opacity: visible ? 1 : 0 }}
     >
       <Image
         src={elysia}
@@ -330,7 +334,7 @@ const monacoConfig = (_: editor.IStandaloneCodeEditor, monaco: Monaco) => {
     base: "vs-dark",
     inherit: true,
     rules: [
-      { token: "pink", foreground: "#ffc6f5" },
+      { token: "pink", foreground: "#ffc6f4" },
       { token: "identifier", foreground: "#9cdcfe" },
       { token: "function.call", foreground: "#dcdcaa" },
     ],
