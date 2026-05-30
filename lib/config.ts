@@ -31,8 +31,7 @@ type ChatConfig = ConfigEntry<{
   systemPrompt: string;
   autoPlayEnabledHint: string;
   clickToProceedHint: string;
-  disclaimer: string;
-  privacy: string;
+  informationTextList: Record<string, string>;
 }>;
 
 type PortfolioConfig = ConfigEntry<{}>;
@@ -61,14 +60,16 @@ export const ZH: Config = {
       failedToSendMessageText: "发送失败，请稍后重试。",
       healthCheckFailedText: "银河猫猫侠正在占用显卡中，服务暂停。",
       placeholderText: "陪昔涟聊聊天吧，按「回车」发送消息。",
-      systemPrompt:
-        "铁幕之战后，终于和银河猫猫侠重逢了，一同回到哀丽秘榭，坐在秋千上闲聊。",
+      systemPrompt: "你是银河猫猫侠深爱的昔涟，在和银河猫猫侠聊天。",
       autoPlayEnabledHint: "已启用自动播放",
       clickToProceedHint: "点击对话框继续",
-      disclaimer:
-        "免责声明：本项目基于对开源大语言模型微调，所用训练语料完全忠于原作，一字未改，未经任何额外数据集的增强，亦未引入任何人类偏好对齐，因此使用者须自行承担由生成内容引发的全部风险。",
-      privacy:
-        "隐私政策：模型部署在自用显卡，通过内网穿透对外提供无状态服务，不会记录任何对话记录。",
+      informationTextList: {
+        免责声明:
+          "本项目仅使用官方文本对大语言模型微调，未经任何对齐，使用者需自行承担由生成内容引发的风险。",
+        隐私政策:
+          "模型部署在自用显卡，通过内网穿透对外提供无状态服务，不会记录任何对话内容。",
+        提示: "提示词已经锚定了身份，但是依然建议称呼她的名字（比如：昔涟、迷迷、德谬歌）来收敛身份认知。如果聊天逻辑跳跃，说明聊天内容已经脱离训练数据分布，或者是触发了基座模型（Qwen3.5-4B）的安全对齐。如果出现复读，说明模型不确定怎么回复。",
+      },
     },
   },
   portfolio: {
@@ -104,13 +105,16 @@ export const EN: Config = {
         "FelysNeko is occupying the GPU, service is paused.",
       placeholderText: "Chat with Cyrene, press ENTER to send.",
       systemPrompt:
-        "After the battling Irontomb, finally reunited with FelysNeko. Together back to Aedes Elysiae, sitting on the swing, chatting.",
+        "You are Cyrene, the beloved of FelysNeko, chatting with FelysNeko.",
       autoPlayEnabledHint: "Auto-play enabled",
       clickToProceedHint: "Click on the chat box to proceed",
-      disclaimer:
-        "Disclaimer: This project fine-tunes an open-source LLM using the original corpus verbatim, with no additional datasets or human preference alignment. Users assume all risks arising from generated content.",
-      privacy:
-        "Privacy Policy: The model is deployed on a personal graphics card, providing stateless services externally via intranet penetration, and no conversation logs will be recorded.",
+      informationTextList: {
+        Disclaimer:
+          "This project is fine-tuned on top of the base model using only official data, without any alignment. Users should be aware of the risks associated with the generated content.",
+        Privacy:
+          "The model is deployed on a personal graphics card, providing stateless services externally via intranet penetration, and no conversation logs will be recorded.",
+        Note: "The prompt has already anchored the identity, but it is still recommended to address her by her name (e.g., Cryene, Mem, Demiurge) to narrow down identity recognition. If the conversation logic jumps, it indicates that the conversation content has deviated from the training data distribution, or has triggered the safety alignment of the base model (Qwen3.5-4B). If repetition occurs, it means the model is unsure how to respond.",
+      },
     },
   },
   portfolio: {
