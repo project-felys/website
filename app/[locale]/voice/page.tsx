@@ -1,333 +1,158 @@
 "use client";
 
 import Navigator from "@/components/navigator";
+import {
+  DownloadIcon,
+  GenerateIcon,
+  PauseIcon,
+  PlayIcon,
+} from "@/components/icons";
 import { useConfig } from "@/components/i18n";
-import { useEffect, useRef, useState } from "react";
-
-const TTS_URL = "wss://tunnel.felys.dev/v1/audio/speech/stream";
-const PCM_SAMPLE_RATE = 24000;
-
-const SESSION_CONFIG = {
-  speaker: "cyrene",
-  task_type: "CustomVoice",
-  language: "Auto",
-  response_format: "pcm",
-  stream_audio: true,
-  speed: 1.0,
-};
-
-type TtsFrame =
-  | { type: "audio.start"; sentence_index: number; sentence_text?: string }
-  | {
-      type: "audio.chunk";
-      audio_b64?: string;
-      sentence_index: number;
-      chunk_id: number;
-    }
-  | { type: "audio.done"; sentence_index: number; total_bytes?: number }
-  | { type: "session.done"; total_sentences: number }
-  | { type: "error"; message: string };
-
-function decodeBase64(base64: string): ArrayBuffer {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes.buffer;
-}
-
-function pcmToAudioBuffer(
-  audioContext: AudioContext,
-  pcmBuffer: ArrayBuffer,
-): AudioBuffer {
-  const view = new DataView(pcmBuffer);
-  const samples = pcmBuffer.byteLength / 2;
-  const audioBuffer = audioContext.createBuffer(1, samples, PCM_SAMPLE_RATE);
-  const channel = audioBuffer.getChannelData(0);
-  for (let i = 0; i < samples; i++) {
-    channel[i] = view.getInt16(i * 2, true) / 32768;
-  }
-  return audioBuffer;
-}
-
-function writeString(view: DataView, offset: number, str: string) {
-  for (let i = 0; i < str.length; i++) {
-    view.setUint8(offset + i, str.charCodeAt(i));
-  }
-}
-
-function audioBuffersToWav(buffers: AudioBuffer[]): ArrayBuffer {
-  const sampleRate = buffers[0]?.sampleRate ?? PCM_SAMPLE_RATE;
-  const numChannels = 1;
-  const bytesPerSample = 2;
-  let totalSamples = 0;
-  for (const buf of buffers) totalSamples += buf.length;
-  const dataSize = totalSamples * bytesPerSample;
-  const arrayBuffer = new ArrayBuffer(44 + dataSize);
-  const view = new DataView(arrayBuffer);
-  writeString(view, 0, "RIFF");
-  view.setUint32(4, 36 + dataSize, true);
-  writeString(view, 8, "WAVE");
-  writeString(view, 12, "fmt ");
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, numChannels, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * numChannels * bytesPerSample, true);
-  view.setUint16(32, numChannels * bytesPerSample, true);
-  view.setUint16(34, 16, true);
-  writeString(view, 36, "data");
-  view.setUint32(40, dataSize, true);
-  let offset = 44;
-  for (const buf of buffers) {
-    const channel = buf.getChannelData(0);
-    for (let i = 0; i < channel.length; i++) {
-      const s = Math.max(-1, Math.min(1, channel[i]));
-      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
-      offset += 2;
-    }
-  }
-  return arrayBuffer;
-}
-
-function createAudioContext(): AudioContext {
-  const Ctor =
-    window.AudioContext ??
-    (window as unknown as { webkitAudioContext: typeof AudioContext })
-      .webkitAudioContext;
-  try {
-    return new Ctor({ sampleRate: PCM_SAMPLE_RATE });
-  } catch {
-    return new Ctor();
-  }
-}
+import { useMemo, useState } from "react";
+import { useTtsStream } from "@/lib/voice/useTtsStream";
+import { WaveformProgress } from "@/lib/voice/WaveformProgress";
+import { formatClock, formatDuration } from "@/lib/voice/wav";
+import { hashText } from "@/lib/voice/hash";
+import BackgroundImage from "@/components/background-image";
+import cyrene from "@/public/voice.jpg";
 
 export default function Page() {
   const configText = useConfig().voice.text;
   const [text, setText] = useState(configText.defaultText);
-  const [isGenerating, setIsGenerating] = useState(false);
-  const [canPlay, setCanPlay] = useState(false);
-  const [isPlaying, setIsPlaying] = useState(false);
 
-  const wsRef = useRef<WebSocket | null>(null);
-  const audioContextRef = useRef<AudioContext | null>(null);
-  const chunksRef = useRef<AudioBuffer[]>([]);
-  const scheduledCountRef = useRef(0);
-  const nextStartTimeRef = useRef(0);
-  const sourceNodesRef = useRef<AudioBufferSourceNode[]>([]);
-  const isPlayingRef = useRef(false);
-  const isGeneratingRef = useRef(false);
+  const sessionConfig = useMemo(
+    () => ({
+      speaker: "cyrene",
+      task_type: "CustomVoice",
+      language: configText.language,
+      response_format: "pcm",
+      stream_audio: true,
+      initial_codec_chunk_frames: 24000,
+    }),
+    [configText.language],
+  );
 
-  useEffect(() => {
-    return () => {
-      wsRef.current?.close();
-      for (const node of sourceNodesRef.current) {
-        try {
-          node.stop();
-        } catch {}
-      }
-      audioContextRef.current?.close();
-    };
-  }, []);
+  const {
+    isGenerating,
+    history,
+    activeId,
+    activeStream,
+    status,
+    cursor,
+    total,
+    generate,
+    select,
+    download,
+    move,
+    play,
+    pause,
+  } = useTtsStream(sessionConfig);
 
-  const stopPlayback = () => {
-    for (const node of sourceNodesRef.current) {
-      try {
-        node.stop();
-      } catch {}
-      try {
-        node.disconnect();
-      } catch {}
-    }
-    sourceNodesRef.current = [];
-    scheduledCountRef.current = 0;
-    nextStartTimeRef.current = 0;
-    isPlayingRef.current = false;
-    setIsPlaying(false);
-  };
-
-  const schedulePendingChunks = () => {
-    const ctx = audioContextRef.current;
-    if (!ctx) return;
-    const chunks = chunksRef.current;
-    while (scheduledCountRef.current < chunks.length) {
-      const buffer = chunks[scheduledCountRef.current];
-      const source = ctx.createBufferSource();
-      source.buffer = buffer;
-      source.connect(ctx.destination);
-      const startTime = Math.max(nextStartTimeRef.current, ctx.currentTime);
-      source.start(startTime);
-      nextStartTimeRef.current = startTime + buffer.duration;
-      source.onended = () => {
-        const idx = sourceNodesRef.current.indexOf(source);
-        if (idx >= 0) sourceNodesRef.current.splice(idx, 1);
-        if (
-          sourceNodesRef.current.length === 0 &&
-          !isGeneratingRef.current &&
-          scheduledCountRef.current === chunksRef.current.length
-        ) {
-          scheduledCountRef.current = 0;
-          nextStartTimeRef.current = 0;
-          isPlayingRef.current = false;
-          setIsPlaying(false);
-        }
-      };
-      sourceNodesRef.current.push(source);
-      scheduledCountRef.current++;
-    }
-  };
-
-  const handleGenerate = () => {
-    if (isGeneratingRef.current) return;
-    if (!text.trim()) return;
-
-    stopPlayback();
-    chunksRef.current = [];
-    setCanPlay(false);
-    isGeneratingRef.current = true;
-    setIsGenerating(true);
-
-    if (
-      !audioContextRef.current ||
-      audioContextRef.current.state === "closed"
-    ) {
-      audioContextRef.current = createAudioContext();
-    }
-    if (audioContextRef.current.state === "suspended") {
-      audioContextRef.current.resume();
-    }
-
-    const ws = new WebSocket(TTS_URL);
-    wsRef.current = ws;
-    ws.binaryType = "arraybuffer";
-
-    ws.onopen = () => {
-      ws.send(JSON.stringify({ type: "session.config", ...SESSION_CONFIG }));
-      ws.send(JSON.stringify({ type: "input.text", text }));
-      ws.send(JSON.stringify({ type: "input.done" }));
-    };
-
-    ws.onmessage = (event) => {
-      if (event.data instanceof ArrayBuffer) {
-        const ctx = audioContextRef.current;
-        if (!ctx) return;
-        const audioBuffer = pcmToAudioBuffer(ctx, event.data);
-        chunksRef.current.push(audioBuffer);
-        if (chunksRef.current.length === 1) {
-          setCanPlay(true);
-        }
-        if (isPlayingRef.current) {
-          schedulePendingChunks();
-        }
-        return;
-      }
-      if (typeof event.data !== "string") return;
-      let msg: TtsFrame;
-      try {
-        msg = JSON.parse(event.data) as TtsFrame;
-      } catch {
-        return;
-      }
-      if (msg.type === "audio.chunk" && msg.audio_b64) {
-        const ctx = audioContextRef.current;
-        if (!ctx) return;
-        const pcm = decodeBase64(msg.audio_b64);
-        const audioBuffer = pcmToAudioBuffer(ctx, pcm);
-        chunksRef.current.push(audioBuffer);
-        if (chunksRef.current.length === 1) {
-          setCanPlay(true);
-        }
-        if (isPlayingRef.current) {
-          schedulePendingChunks();
-        }
-      } else if (msg.type === "session.done") {
-        isGeneratingRef.current = false;
-        setIsGenerating(false);
-        ws.close();
-        wsRef.current = null;
-      } else if (msg.type === "error") {
-        isGeneratingRef.current = false;
-        setIsGenerating(false);
-        ws.close();
-        wsRef.current = null;
-      }
-    };
-
-    ws.onerror = () => {
-      isGeneratingRef.current = false;
-      setIsGenerating(false);
-    };
-  };
-
-  const handlePlay = () => {
-    if (!canPlay || isPlayingRef.current) return;
-    const ctx = audioContextRef.current;
-    if (!ctx) return;
-    if (ctx.state === "suspended") {
-      ctx.resume();
-    }
-    isPlayingRef.current = true;
-    setIsPlaying(true);
-    schedulePendingChunks();
-  };
-
-  const handleDownload = () => {
-    if (chunksRef.current.length === 0) return;
-    const wav = audioBuffersToWav(chunksRef.current);
-    const blob = new Blob([wav], { type: "audio/wav" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "PhiLia093-TTS.wav";
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-  };
+  const isPlaying = status === "playing";
+  const hasAudio = total > 0;
 
   return (
-    <div className="h-dvh w-dvw flex flex-col">
+    <div className="h-dvh w-dvw flex flex-col items-center">
+      <BackgroundImage
+        src={cyrene}
+        blurred={!isPlaying}
+        objectPosition="object-[50%_0%]"
+      />
       <Navigator />
-      <div className="flex-1 flex items-center justify-center p-4">
-        <div className="w-full max-w-2xl flex flex-col sm:flex-row sm:items-center gap-2">
+      <div className="flex-1 flex flex-col min-h-0 p-2 gap-4 w-full lg:w-5/6">
+        <div className="flex-1 flex-col gap-2 h-36 space-y-1">
+          <div className="text-sm text-neutral-400 font-semibold">
+            {configText.historyText}
+          </div>
+          <div className="flex-1 flex gap-2 overflow-x-auto min-h-0">
+            {history.length === 0 ? (
+              <div className="flex items-center justify-center w-28 h-28 shrink-0 rounded border border-neutral-700 bg-neutral-900/50 text-sm text-neutral-600">
+                {configText.noHistoryText}
+              </div>
+            ) : (
+              history.map((item) => (
+                <div
+                  key={item.id}
+                  onClick={() => select(item.id)}
+                  title={item.text}
+                  className={`flex flex-col items-center justify-center gap-1 w-28 h-28 shrink-0 rounded border border-neutral-700 bg-neutral-900/50 hover:cursor-pointer hover:bg-neutral-800/50 ${activeId === item.id ? "bg-neutral-800" : ""}`}
+                >
+                  <code className="text-sm text-pink">
+                    {hashText(item.text)}
+                  </code>
+                  <span className="text-xs text-neutral-500 tabular-nums">
+                    {formatClock(item.time)}
+                  </span>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      download(item.id);
+                    }}
+                    disabled={!item.sealed}
+                    className="p-1 text-pink hover:cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                  >
+                    <DownloadIcon width={20} height={20} />
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+        <div className="flex-2 flex flex-col items-center justify-center min-h-0 gap-3">
+          <div className="flex items-center gap-3 w-full lg:w-7/8 h-2/3">
+            <button
+              onClick={() => (isPlaying ? pause() : play())}
+              disabled={!hasAudio}
+              aria-label={
+                isPlaying ? configText.pauseText : configText.playText
+              }
+              className="rounded text-pink disabled:opacity-30 disabled:cursor-not-allowed hover:cursor-pointer"
+            >
+              {isPlaying ? (
+                <PauseIcon width={32} height={32} />
+              ) : (
+                <PlayIcon width={32} height={32} />
+              )}
+            </button>
+            <div className="flex-1 h-full">
+              <WaveformProgress
+                stream={activeStream}
+                cursor={cursor}
+                total={total}
+                onSeek={move}
+                disabled={!hasAudio}
+              />
+            </div>
+            <span className="text-xs text-neutral-400 tabular-nums">
+              {formatDuration(cursor)} / {formatDuration(total)}
+            </span>
+          </div>
+        </div>
+        <div className="flex-1 flex flex-col">
+          <div className="flex items-center justify-between">
+            <p className="text-xs text-neutral-400">{configText.notice}</p>
+            <button
+              onClick={() => generate(text)}
+              disabled={isGenerating}
+              className="px-3 py-1 flex items-center gap-1.5 text-lg text-pink font-semibold disabled:opacity-30 disabled:cursor-not-allowed hover:cursor-pointer"
+            >
+              <GenerateIcon width={18} height={18} />
+              {configText.generateText}
+            </button>
+          </div>
+          <div className="bg-neutral-400 h-px w-full" />
           <textarea
             value={text}
             onChange={(e) => setText(e.target.value)}
             placeholder={configText.placeholderText}
-            className="flex-1 w-full h-32 sm:h-40 px-4 py-2 rounded bg-neutral-800 text-neutral-100 outline-none border border-neutral-700 focus:border-pink resize-none"
+            className="w-full flex-1 px-4 py-2 text-center outline-none resize-none"
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
-                handleGenerate();
+                generate(text);
               }
             }}
           />
-          <div className="flex sm:flex-col gap-2 sm:self-stretch">
-            <button
-              onClick={handlePlay}
-              disabled={!canPlay || isPlaying}
-              className="flex-1 min-w-0 sm:min-w-36 px-4 py-2 rounded bg-pink text-neutral-900 font-semibold disabled:opacity-30 disabled:cursor-not-allowed hover:cursor-pointer"
-            >
-              {isPlaying ? configText.playingText : configText.playText}
-            </button>
-            <button
-              onClick={handleGenerate}
-              disabled={isGenerating}
-              className="flex-1 min-w-0 sm:min-w-36 px-4 py-2 rounded bg-neutral-100 text-neutral-900 font-semibold disabled:opacity-30 disabled:cursor-not-allowed hover:cursor-pointer"
-            >
-              {isGenerating
-                ? configText.generatingText
-                : configText.generateText}
-            </button>
-            <button
-              onClick={handleDownload}
-              disabled={!canPlay || isGenerating}
-              className="flex-1 min-w-0 sm:min-w-36 px-4 py-2 rounded bg-neutral-100 text-neutral-900 font-semibold disabled:opacity-30 disabled:cursor-not-allowed hover:cursor-pointer"
-            >
-              {configText.downloadText}
-            </button>
-          </div>
         </div>
       </div>
     </div>
