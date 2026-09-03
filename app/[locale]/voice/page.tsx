@@ -19,17 +19,18 @@ import cyrene from "@/public/voice.jpg";
 export default function Page() {
   const configText = useConfig().voice.text;
   const [text, setText] = useState(configText.defaultText);
+  const [speaker, setSpeaker] = useState(configText.defaultSpeaker);
 
   const sessionConfig = useMemo(
     () => ({
-      speaker: "cyrene",
+      speaker,
       task_type: "CustomVoice",
       language: configText.language,
       response_format: "pcm",
       stream_audio: true,
-      initial_codec_chunk_frames: 24000,
+      initial_codec_chunk_frames: 24,
     }),
-    [configText.language],
+    [speaker, configText.language],
   );
 
   const {
@@ -131,14 +132,21 @@ export default function Page() {
         <div className="flex-1 flex flex-col">
           <div className="flex items-center justify-between">
             <p className="text-xs text-neutral-400">{configText.notice}</p>
-            <button
-              onClick={() => generate(text)}
-              disabled={isGenerating}
-              className="px-3 py-1 flex items-center gap-1.5 text-lg text-pink font-semibold disabled:opacity-30 disabled:cursor-not-allowed hover:cursor-pointer"
-            >
-              <GenerateIcon width={18} height={18} />
-              {configText.generateText}
-            </button>
+            <div className="px-3 py-1 flex items-center gap-4 min-w-0">
+              <SpeakerPicker
+                speakers={configText.speakers}
+                speaker={speaker}
+                onChange={setSpeaker}
+              />
+              <button
+                onClick={() => generate(text)}
+                disabled={isGenerating}
+                className="flex items-center gap-1.5 text-lg text-pink font-semibold disabled:opacity-30 disabled:cursor-not-allowed hover:cursor-pointer"
+              >
+                <GenerateIcon width={18} height={18} />
+                {configText.generateText}
+              </button>
+            </div>
           </div>
           <div className="bg-neutral-400 h-px w-full" />
           <textarea
@@ -155,6 +163,55 @@ export default function Page() {
           />
         </div>
       </div>
+    </div>
+  );
+}
+
+function SpeakerPicker({
+  speakers,
+  speaker,
+  onChange,
+}: {
+  speakers: Record<string, string>;
+  speaker: string;
+  onChange: (value: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <div
+      role="listbox"
+      aria-label="speaker"
+      className={`flex min-w-0 items-center max-w-[50vw] transition-all duration-300 ease-out ${
+        open ? "gap-3 overflow-x-auto" : "gap-0 overflow-hidden"
+      }`}
+    >
+      {Object.entries(speakers).map(([value, label]) => {
+        const active = value === speaker;
+        const hidden = !open && !active;
+        return (
+          <button
+            key={value}
+            role="option"
+            aria-selected={active}
+            aria-hidden={hidden}
+            inert={hidden}
+            onClick={() => {
+              if (open) {
+                onChange(value);
+                setOpen(false);
+              } else {
+                setOpen(true);
+              }
+            }}
+            className={`shrink-0 overflow-hidden whitespace-nowrap text-sm transition-all duration-300 ease-out hover:cursor-pointer hover:text-pink ${
+              active ? "text-pink font-semibold" : "text-neutral-400"
+            } ${hidden ? "max-w-0 opacity-0" : "max-w-40 opacity-100"}`}
+          >
+            {label}
+          </button>
+        );
+      })}
     </div>
   );
 }
