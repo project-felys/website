@@ -1,6 +1,5 @@
-import { AudioStream } from "./AudioStream";
-import { PLAYER_SAMPLE_RATE } from "./PlayerEngine";
-import { hashText } from "./hash";
+import { PcmBuffer } from "@/lib/voice/pcmBuffer";
+import { PCM_SAMPLE_RATE } from "@/lib/voice/pcmPlayer";
 
 function writeString(view: DataView, offset: number, str: string): void {
   for (let i = 0; i < str.length; i++) {
@@ -8,7 +7,7 @@ function writeString(view: DataView, offset: number, str: string): void {
   }
 }
 
-export function wavFromFloats(
+export function floatsToWav(
   samples: Float32Array,
   sampleRate: number,
   numChannels = 1,
@@ -39,7 +38,7 @@ export function wavFromFloats(
   return arrayBuffer;
 }
 
-export function audioStreamToWav(stream: AudioStream): ArrayBuffer {
+export function pcmBufferToWav(stream: PcmBuffer): ArrayBuffer {
   const total = stream.length;
   const samples = new Float32Array(total);
   let offset = 0;
@@ -49,7 +48,7 @@ export function audioStreamToWav(stream: AudioStream): ArrayBuffer {
     samples.set(piece, offset);
     offset += piece.length;
   }
-  return wavFromFloats(samples, PLAYER_SAMPLE_RATE);
+  return floatsToWav(samples, PCM_SAMPLE_RATE);
 }
 
 export function downloadBlob(blob: Blob, filename: string): void {
@@ -61,31 +60,4 @@ export function downloadBlob(blob: Blob, filename: string): void {
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
-}
-
-function pad(value: number): string {
-  return String(value).padStart(2, "0");
-}
-
-export function ttsDownloadFilename(text: string, date = new Date()): string {
-  const y = date.getFullYear();
-  const mo = pad(date.getMonth() + 1);
-  const d = pad(date.getDate());
-  const h = pad(date.getHours());
-  const mi = pad(date.getMinutes());
-  const s = pad(date.getSeconds());
-  return `${hashText(text)}-${y}-${mo}-${d}T${h}-${mi}-${s}.wav`;
-}
-
-export function formatClock(date: Date): string {
-  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(
-    date.getSeconds(),
-  )}`;
-}
-
-export function formatDuration(frames: number): string {
-  const totalSeconds = Math.floor(frames / PLAYER_SAMPLE_RATE);
-  const m = Math.floor(totalSeconds / 60);
-  const s = totalSeconds % 60;
-  return `${m}:${pad(s)}`;
 }

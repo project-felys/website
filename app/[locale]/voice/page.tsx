@@ -7,31 +7,45 @@ import {
   PauseIcon,
   PlayIcon,
 } from "@/components/icons";
-import { useConfig } from "@/components/i18n";
-import { useMemo, useState } from "react";
-import { useTtsStream } from "@/lib/voice/useTtsStream";
-import { WaveformProgress } from "@/lib/voice/WaveformProgress";
-import { formatClock, formatDuration } from "@/lib/voice/wav";
+import { useConfig } from "@/lib/config/configProvider";
+import { TTS_HEALTH_URL } from "@/lib/config/endpoints";
+import { useEffect, useRef, useState } from "react";
+import { useTts, type VoiceHistoryEntry } from "@/lib/voice/useTts";
+import { OptionPicker } from "@/lib/voice/optionPicker";
+import { WaveformProgress } from "@/lib/voice/waveformProgress";
+import { formatClock, formatDuration } from "@/lib/voice/format";
 import { hashText } from "@/lib/voice/hash";
-import BackgroundImage from "@/components/background-image";
+import { useBackendHealth } from "@/lib/useBackendHealth";
+import BackgroundImage from "@/components/backgroundImage";
 import cyrene from "@/public/voice.jpg";
 
-export default function Page() {
+export default function Voice() {
   const configText = useConfig().voice.text;
   const [text, setText] = useState(configText.defaultText);
   const [speaker, setSpeaker] = useState(configText.defaultSpeaker);
-
-  const sessionConfig = useMemo(
-    () => ({
-      speaker,
-      task_type: "CustomVoice",
-      language: configText.language,
-      response_format: "pcm",
-      stream_audio: true,
-      initial_codec_chunk_frames: 24,
-    }),
-    [speaker, configText.language],
+  const [language, setLanguage] = useState(configText.defaultLanguage);
+  const [openPicker, setOpenPicker] = useState<"language" | "speaker" | null>(
+    null,
   );
+
+  const health = useBackendHealth({ url: TTS_HEALTH_URL });
+  const isReady = health === "ready";
+  const healthNotice = isReady
+    ? null
+    : health === "checking"
+      ? configText.healthCheckingText
+      : configText.healthCheckFailedText;
+
+  const sessionConfig = {
+    speaker,
+    task_type: "CustomVoice",
+    language,
+    response_format: "pcm",
+    stream: true,
+    stream_format: "audio",
+    initial_codec_chunk_frames: 24,
+    extra_params: { temperature: 0.9 },
+  };
 
   const {
     isGenerating,
@@ -47,67 +61,68 @@ export default function Page() {
     move,
     play,
     pause,
-  } = useTtsStream(sessionConfig);
+  } = useTts(sessionConfig);
 
   const isPlaying = status === "playing";
   const hasAudio = total > 0;
 
+  const historyRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (historyRef.current) {
+      historyRef.current.scrollTo({
+        top: historyRef.current.scrollHeight,
+        behavior: "smooth",
+      });
+    }
+  }, [history]);
+
   return (
-    <div className="h-dvh w-dvw flex flex-col items-center">
+    <div className="h-dvh w-dvw flex flex-col items-center font-semibold">
       <BackgroundImage
         src={cyrene}
         blurred={!isPlaying}
         objectPosition="object-[50%_0%]"
       />
       <Navigator />
-      <div className="flex-1 flex flex-col min-h-0 p-2 gap-4 w-full lg:w-5/6">
-        <div className="flex-1 flex-col gap-2 h-36 space-y-1">
-          <div className="text-sm text-neutral-400 font-semibold">
-            {configText.historyText}
-          </div>
-          <div className="flex-1 flex gap-2 overflow-x-auto min-h-0">
-            {history.length === 0 ? (
-              <div className="flex items-center justify-center w-28 h-28 shrink-0 rounded border border-neutral-700 bg-neutral-900/50 text-sm text-neutral-600">
-                {configText.noHistoryText}
+      <div className="flex-1 w-full min-h-0 flex flex-col items-center gap-4">
+        <div
+          ref={historyRef}
+          className="flex-2 min-h-0 w-full flex flex-col overflow-y-auto p-2 items-center space-y-2"
+        >
+          {Object.entries(configText.informationTextList).map(
+            ([key, value]) => (
+              <div
+                key={key}
+                className="w-full md:w-3/4 xl:w-3/5 flex items-stretch text-neutral-300"
+              >
+                <div className="w-20 shrink-0 text-end">{key}</div>
+                <div className="w-0.5 h-full mx-2 shrink-0 bg-neutral-300" />
+                <div className="flex-1 min-w-0 whitespace-pre-wrap">{value}</div>
               </div>
-            ) : (
-              history.map((item) => (
-                <div
-                  key={item.id}
-                  onClick={() => select(item.id)}
-                  title={item.text}
-                  className={`flex flex-col items-center justify-center gap-1 w-28 h-28 shrink-0 rounded border border-neutral-700 bg-neutral-900/50 hover:cursor-pointer hover:bg-neutral-800/50 ${activeId === item.id ? "bg-neutral-800" : ""}`}
-                >
-                  <code className="text-sm text-pink">
-                    {hashText(item.text)}
-                  </code>
-                  <span className="text-xs text-neutral-500 tabular-nums">
-                    {formatClock(item.time)}
-                  </span>
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      download(item.id);
-                    }}
-                    disabled={!item.sealed}
-                    className="p-1 text-pink hover:cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
-                  >
-                    <DownloadIcon width={20} height={20} />
-                  </button>
-                </div>
-              ))
-            )}
-          </div>
+            ),
+          )}
+          {history.map((item) => (
+            <HistoryCard
+              key={item.id}
+              item={item}
+              isActive={activeId === item.id}
+              speaker={configText.speakers[item.speaker] ?? item.speaker}
+              language={configText.languages[item.language] ?? item.language}
+              onSelect={select}
+              onDownload={download}
+            />
+          ))}
         </div>
-        <div className="flex-2 flex flex-col items-center justify-center min-h-0 gap-3">
-          <div className="flex items-center gap-3 w-full lg:w-7/8 h-2/3">
+        <div className="flex-1 w-full lg:w-5/6 min-h-0 flex flex-col items-center justify-center gap-3 p-2">
+          <div className="flex h-full w-full lg:w-7/8 items-center gap-3">
             <button
               onClick={() => (isPlaying ? pause() : play())}
               disabled={!hasAudio}
               aria-label={
                 isPlaying ? configText.pauseText : configText.playText
               }
-              className="rounded text-pink disabled:opacity-30 disabled:cursor-not-allowed hover:cursor-pointer"
+              className="hover:cursor-pointer rounded text-pink disabled:cursor-not-allowed disabled:opacity-30"
             >
               {isPlaying ? (
                 <PauseIcon width={32} height={32} />
@@ -129,35 +144,52 @@ export default function Page() {
             </span>
           </div>
         </div>
-        <div className="flex-1 flex flex-col">
-          <div className="flex items-center justify-between">
-            <p className="text-xs text-neutral-400">{configText.notice}</p>
-            <div className="px-3 py-1 flex items-center gap-4 min-w-0">
-              <SpeakerPicker
-                speakers={configText.speakers}
-                speaker={speaker}
+        <div className="flex-1 w-full lg:w-5/6 flex flex-col items-center p-2">
+          <div className="flex w-full items-center justify-end">
+            <div className="flex min-w-0 items-center gap-4 px-3 py-1">
+              <OptionPicker
+                label="speaker"
+                options={configText.speakers}
+                value={speaker}
+                open={openPicker === "speaker"}
+                onOpenChange={(isOpen) =>
+                  setOpenPicker(isOpen ? "speaker" : null)
+                }
                 onChange={setSpeaker}
+              />
+              <OptionPicker
+                label="language"
+                options={configText.languages}
+                value={language}
+                open={openPicker === "language"}
+                onOpenChange={(isOpen) =>
+                  setOpenPicker(isOpen ? "language" : null)
+                }
+                onChange={setLanguage}
               />
               <button
                 onClick={() => generate(text)}
-                disabled={isGenerating}
-                className="flex items-center gap-1.5 text-lg text-pink font-semibold disabled:opacity-30 disabled:cursor-not-allowed hover:cursor-pointer"
+                disabled={isGenerating || !isReady}
+                className="flex items-center gap-1.5 hover:cursor-pointer text-pink disabled:cursor-not-allowed disabled:opacity-30"
               >
                 <GenerateIcon width={18} height={18} />
-                {configText.generateText}
+                <span className="text-lg font-semibold whitespace-nowrap">
+                  {configText.generateText}
+                </span>
               </button>
             </div>
           </div>
-          <div className="bg-neutral-400 h-px w-full" />
+          <div className="h-px w-full bg-neutral-400" />
           <textarea
-            value={text}
+            value={healthNotice ?? text}
             onChange={(e) => setText(e.target.value)}
             placeholder={configText.placeholderText}
-            className="w-full flex-1 px-4 py-2 text-center outline-none resize-none"
+            readOnly={!isReady}
+            className="flex-1 w-full px-4 py-2 text-lg text-center outline-none resize-none"
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
-                generate(text);
+                if (!isGenerating && isReady) generate(text);
               }
             }}
           />
@@ -167,51 +199,50 @@ export default function Page() {
   );
 }
 
-function SpeakerPicker({
-  speakers,
-  speaker,
-  onChange,
+function HistoryCard({
+  item,
+  isActive,
+  speaker: speakerLabel,
+  language: languageLabel,
+  onSelect,
+  onDownload,
 }: {
-  speakers: Record<string, string>;
+  item: VoiceHistoryEntry;
+  isActive: boolean;
   speaker: string;
-  onChange: (value: string) => void;
+  language: string;
+  onSelect: (id: number) => void;
+  onDownload: (id: number) => void;
 }) {
-  const [open, setOpen] = useState(false);
-
   return (
     <div
-      role="listbox"
-      aria-label="speaker"
-      className={`flex min-w-0 items-center max-w-[50vw] transition-all duration-300 ease-out ${
-        open ? "gap-3 overflow-x-auto" : "gap-0 overflow-hidden"
-      }`}
+      onClick={() => onSelect(item.id)}
+      className={`w-full md:w-3/4 xl:w-3/5 flex items-stretch space-x-2 hover:cursor-pointer hover:text-pink ${isActive ? "text-pink" : ""}`}
     >
-      {Object.entries(speakers).map(([value, label]) => {
-        const active = value === speaker;
-        const hidden = !open && !active;
-        return (
-          <button
-            key={value}
-            role="option"
-            aria-selected={active}
-            aria-hidden={hidden}
-            inert={hidden}
-            onClick={() => {
-              if (open) {
-                onChange(value);
-                setOpen(false);
-              } else {
-                setOpen(true);
-              }
-            }}
-            className={`shrink-0 overflow-hidden whitespace-nowrap text-sm transition-all duration-300 ease-out hover:cursor-pointer hover:text-pink ${
-              active ? "text-pink font-semibold" : "text-neutral-400"
-            } ${hidden ? "max-w-0 opacity-0" : "max-w-40 opacity-100"}`}
-          >
-            {label}
-          </button>
-        );
-      })}
+      <div className="flex min-w-0">
+        <div className="w-20 shrink-0 text-end">{speakerLabel}</div>
+        <div className="w-0.5 h-full mx-2 shrink-0 bg-neutral-100" />
+        <div className="flex min-w-0 flex-col">
+          <div className="min-w-0 whitespace-pre-wrap">{item.text}</div>
+          <div className="flex items-center gap-2 overflow-x-auto whitespace-nowrap text-xs text-neutral-500">
+            <span>{languageLabel}</span>
+            <span>·</span>
+            <span className="tabular-nums">{hashText(item.text)}</span>
+            <span>·</span>
+            <span className="tabular-nums">{formatClock(item.time)}</span>
+          </div>
+        </div>
+      </div>
+      <button
+        onClick={(e) => {
+          e.stopPropagation();
+          onDownload(item.id);
+        }}
+        disabled={!item.sealed}
+        className="self-center shrink-0 hover:cursor-pointer text-pink disabled:cursor-not-allowed disabled:opacity-30"
+      >
+        <DownloadIcon width={20} height={20} />
+      </button>
     </div>
   );
 }

@@ -1,6 +1,6 @@
-import type { ChatConfig } from "../types";
+import type { ChatConfig } from "@/lib/config/types";
 
-export const chat: ChatConfig = {
+export const CHAT: ChatConfig = {
   namespace: "Chat",
   route: "chat",
   text: {
@@ -11,18 +11,15 @@ export const chat: ChatConfig = {
     sendingMessageText: "Sending message...",
     waitingForReplyText: "Cyrene is typing...",
     failedToSendMessageText: "Failed to send the message, please retry later.",
-    healthCheckFailedText: "FelysNeko is occupying the GPU, service is paused.",
+    healthCheckFailedText: "FelysNeko is occupying the hardware, service is paused.",
     placeholderText: "Chat with Cyrene, press ENTER to send.",
     systemPrompt:
-      "You are Cyrene, the beloved of FelysNeko, chatting with FelysNeko.",
-    autoPlayEnabledHint: "Auto-play enabled",
-    clickToProceedHint: "Click on the chat box to proceed",
+      "Cyrene, chatting with FelysNeko.",
+    resetText: "As Tomorrow Became Yesterday",
     informationTextList: {
       Disclaimer:
-        "This project is fine-tuned on top of the base model using only official data, without any alignment. Users should be aware of the risks associated with the generated content.",
-      Privacy:
-        "The model is deployed on a personal hardware, providing stateless services externally via intranet penetration, and no conversation logs will be recorded.",
-      Note: "The current model has been deprecated due to severe overfitting, and a new model will be used as a replacement in the future. Stay tuned.",
+        "This model is based on Qwen3.5 and fine-tuned using only Honkai: Star Rail assets. Any misuse is the sole responsibility of the user.",
+      Bias: "The player is the Stelle, nicknamed “FelysNeko”, and Cyrene's knowledge is centered on Amphoreus.",
     },
   },
 };

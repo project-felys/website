@@ -1,7 +1,3 @@
-export interface ConfigProps {
-  config: Config;
-}
-
 export type Locale = "en" | "zh";
 
 export type Config = {
@@ -35,23 +31,24 @@ export type ChatText = {
   waitingForReplyText: string;
   placeholderText: string;
   systemPrompt: string;
-  autoPlayEnabledHint: string;
-  clickToProceedHint: string;
+  resetText: string;
   informationTextList: Record<string, string>;
 };
 
 export type VoiceText = {
   defaultText: string;
-  language: string;
+  defaultLanguage: string;
   placeholderText: string;
   playText: string;
   pauseText: string;
   generateText: string;
   historyText: string;
-  noHistoryText: string;
-  notice: string;
+  healthCheckingText: string;
+  healthCheckFailedText: string;
   defaultSpeaker: string;
+  languages: Record<string, string>;
   speakers: Record<string, string>;
+  informationTextList: Record<string, string>;
 };
 
 export type CompilerConfig = ConfigEntry<CompilerText>;

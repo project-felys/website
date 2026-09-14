@@ -2,7 +2,23 @@ import { createParser } from "eventsource-parser";
 
 export interface LineStreamResult {
   line: string;
-  perplexity: number;
+  /** Absent when the server streamed no logprobs for this line. */
+  perplexity?: number;
+}
+
+/**
+ * Geometric mean perplexity over the tokens that actually carried a logprob.
+ *
+ * Returns `undefined` — not 0 — when a line has none. A logprob of 0 means the
+ * model was certain, so folding "no data" into 0 would claim maximum confidence
+ * and pin every line to the same opacity. Callers treat a missing value as "no
+ * signal" and render the line at full opacity.
+ */
+function perplexityOf(
+  sumLogprobs: number,
+  numLogprobs: number,
+): number | undefined {
+  return numLogprobs > 0 ? Math.exp(-sumLogprobs / numLogprobs) : undefined;
 }
 
 export async function* sseToLineStream(
@@ -19,10 +35,23 @@ export async function* sseToLineStream(
 
   let lineBuffer = "";
   let currentLineSumLogprobs = 0;
-  let currentLineNumTokens = 0;
+  // Counts only the tokens that carried a logprob, so a partially reported line
+  // is averaged over real samples instead of being diluted towards "certain".
+  let currentLineNumLogprobs = 0;
 
   const pendingItems: LineStreamResult[] = [];
   let isFinished = false;
+
+  const flushLine = () => {
+    pendingItems.push({
+      line: lineBuffer,
+      perplexity: perplexityOf(currentLineSumLogprobs, currentLineNumLogprobs),
+    });
+
+    lineBuffer = "";
+    currentLineSumLogprobs = 0;
+    currentLineNumLogprobs = 0;
+  };
 
   const parser = createParser({
     onEvent: (event) => {
@@ -38,23 +67,25 @@ export async function* sseToLineStream(
         const content = choice0?.delta?.content;
         if (typeof content !== "string") return;
 
-        if (content === "\n") {
-          const perplexity =
-            currentLineNumTokens > 0
-              ? Math.exp(-currentLineSumLogprobs / currentLineNumTokens)
-              : 0;
+        // Keep `undefined` as "the server reported nothing"; only a real number
+        // is a confidence signal.
+        const logprob = choice0?.logprobs?.content?.[0]?.logprob;
+        const hasLogprob = typeof logprob === "number";
 
-          pendingItems.push({ line: lineBuffer, perplexity });
-
-          lineBuffer = "";
-          currentLineSumLogprobs = 0;
-          currentLineNumTokens = 0;
-        } else {
-          const logprob = choice0?.logprobs?.content?.[0]?.logprob || 0;
-          lineBuffer += content;
-          currentLineSumLogprobs += logprob;
-          currentLineNumTokens += 1;
-        }
+        // One delta can carry several newlines, or text and a newline together,
+        // so split instead of comparing the whole delta against "\n".
+        content.split("\n").forEach((part, index) => {
+          if (index > 0) {
+            flushLine();
+          }
+          if (part) {
+            lineBuffer += part;
+            if (hasLogprob) {
+              currentLineSumLogprobs += logprob;
+              currentLineNumLogprobs += 1;
+            }
+          }
+        });
       } catch {
         throw new Error(`Failed to parse SSE data as JSON: ${event.data}`);
       }
@@ -62,7 +93,10 @@ export async function* sseToLineStream(
   });
 
   try {
-    while (!isFinished) {
+    // Drain before stopping: a `[DONE]` frame can arrive in the same chunk as
+    // the newline that completed a line, and those lines would be dropped if the
+    // loop exited on the flag alone.
+    while (!isFinished || pendingItems.length > 0) {
       if (pendingItems.length > 0) {
         yield pendingItems.shift()!;
         continue;
@@ -78,13 +112,19 @@ export async function* sseToLineStream(
     }
 
     if (lineBuffer) {
-      const perplexity =
-        currentLineNumTokens > 0
-          ? Math.exp(-currentLineSumLogprobs / currentLineNumTokens)
-          : 0;
-      yield { line: lineBuffer, perplexity };
+      yield {
+        line: lineBuffer,
+        perplexity: perplexityOf(currentLineSumLogprobs, currentLineNumLogprobs),
+      };
     }
   } finally {
+    try {
+      // Cancel the body too: a `[DONE]` frame, or a consumer that stops early,
+      // would otherwise leave the response unread.
+      await reader.cancel();
+    } catch {
+      // The stream was already consumed or errored.
+    }
     reader.releaseLock();
   }
 }

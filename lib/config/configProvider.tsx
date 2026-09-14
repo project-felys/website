@@ -1,18 +1,19 @@
 "use client";
 
 import { createContext, useContext, type ReactNode } from "react";
-import { type Config, EN, ZH } from "@/lib/config";
+// Direct module paths, not the `@/lib/config` barrel: this file lives inside
+// `lib/config/`, and the barrel is deliberately kept free of client code.
+import { LOCALES } from "@/lib/config/locales";
+import type { Config, Locale } from "@/lib/config/types";
 
 const ConfigContext = createContext<Config | undefined>(undefined);
-
-const LOCALES: Record<Config["root"], Config> = { en: EN, zh: ZH };
 
 export function ConfigProvider({
   children,
   locale,
 }: {
   children: ReactNode;
-  locale: Config["root"];
+  locale: Locale;
 }) {
   return <ConfigContext value={LOCALES[locale]}>{children}</ConfigContext>;
 }

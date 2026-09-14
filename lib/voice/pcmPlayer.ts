@@ -1,17 +1,17 @@
-import { AudioStream, AudioStreamReader } from "./AudioStream";
+import { PcmBuffer, PcmReader } from "@/lib/voice/pcmBuffer";
 
 const SAMPLE_RATE = 24000;
-export const PLAYER_SAMPLE_RATE = SAMPLE_RATE; // 供消费方换算时间：秒 = 帧 / PLAYER_SAMPLE_RATE
+export const PCM_SAMPLE_RATE = SAMPLE_RATE; // 供消费方换算时间：秒 = 帧 / PCM_SAMPLE_RATE
 const SCHEDULE_AHEAD_SEC = 0.3; // 提前排队多少秒的音频
 const MAX_PIECE = Math.floor(0.1 * SAMPLE_RATE); // 每个切片最大帧数
 const TICK_INTERVAL_MS = 25; // 调度心跳间隔（由 Web Worker 驱动，不受后台标签页节流影响）
 
 export type PlayerStatus = "idle" | "playing" | "paused" | "buffering";
 
-export class PlayerEngine {
+export class PcmPlayer {
   private ctx: AudioContext | null = null;
-  private audio: AudioStream | null = null;
-  private reader: AudioStreamReader | null = null;
+  private audio: PcmBuffer | null = null;
+  private reader: PcmReader | null = null;
   private pos = 0; // 逻辑播放位置（seek/pause/underrun 的冻结点）
   private sources: AudioBufferSourceNode[] = [];
   private nextStart = 0; // 下一个切片应开始的 ctx 时间
@@ -41,7 +41,7 @@ export class PlayerEngine {
     };
   };
 
-  attach = (audio: AudioStream): void => {
+  attach = (audio: PcmBuffer): void => {
     this.halt();
     this.unsub?.();
 
@@ -83,6 +83,7 @@ export class PlayerEngine {
     this.syncCursor();
     this.halt();
     this.setStatus("paused");
+    this.releaseCtx();
   };
 
   move = (pos: number): void => {
@@ -100,12 +101,6 @@ export class PlayerEngine {
       this.schedule();
     }
     // paused / buffering / idle：仅重定位，不自动开始
-  };
-
-  reset = (): void => {
-    this.halt();
-    this.resetCursor();
-    this.setStatus("idle");
   };
 
   destroy = (): void => {
@@ -134,6 +129,23 @@ export class PlayerEngine {
       this.ctx = new AudioContext({ sampleRate: SAMPLE_RATE });
     }
     return this.ctx;
+  };
+
+  // 释放上下文：播完和暂停都会关掉它，下次 play() 再按需新建。
+  //
+  // 之所以不在空闲时留着，是因为实测的触发条件是「state 仍是 "running"、却已不产出声音的
+  // 上下文」遇上「页面被隐藏」：这时 WebKit 会收走音频设备，而上下文还挂着 "running"，
+  // 回到前台就永久无声——新建 AudioContext 也救不回来、刷新同样无效，只有换进程（关掉
+  // 本站点所有标签页 / 重启 Safari）才能恢复（WebKit bug 276687）。反过来，正在出声时被
+  // 隐藏完全没事，因为音频会话是活跃的。所以预防的全部内容，就是别留下那个"闲着"的上下文。
+  //
+  // 例外：underrun（buffering）时刻意不释放——那时生成还没结束，稍后由数据推入触发
+  // play()，而那条路径不在用户手势里，新建的上下文未必起得来。
+  private releaseCtx = (): void => {
+    const old = this.ctx;
+    if (!old) return;
+    this.ctx = null;
+    void old.close().catch(() => undefined);
   };
 
   private stopAllSources = (): void => {
@@ -212,6 +224,15 @@ export class PlayerEngine {
       src.buffer = buffer;
       src.connect(c.destination);
       const startAt = Math.max(this.nextStart, c.currentTime);
+      src.onended = () => {
+        const index = this.sources.indexOf(src);
+        if (index !== -1) this.sources.splice(index, 1);
+        try {
+          src.disconnect();
+        } catch {
+          // 已断开
+        }
+      };
       src.start(startAt);
       this.sources.push(src);
       this.nextStart = startAt + piece.length / SAMPLE_RATE;
@@ -244,6 +265,7 @@ export class PlayerEngine {
           this.pos = audio.length;
           this.setStatus("idle");
           this.halt();
+          this.releaseCtx();
           return; // 不再请求下一帧
         }
         // underrun：没有更多数据可排，但流未结束 → 停在原地等（由 audio 的 push 唤醒）
