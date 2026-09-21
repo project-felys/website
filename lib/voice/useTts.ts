@@ -6,6 +6,7 @@ import { usePcmPlayer } from "@/lib/voice/usePcmPlayer";
 import { openTtsSource, type TtsSessionConfig } from "@/lib/voice/ttsSource";
 import { makeTtsFilename } from "@/lib/voice/format";
 import { downloadBlob, pcmBufferToWav } from "@/lib/voice/wav";
+import { setVoiceActive } from "@/components/musicDucking";
 
 export type VoiceHistoryEntry = {
   id: number;
@@ -43,6 +44,11 @@ export function useTts(sessionConfig: TtsSessionConfig) {
       void taskRef.current?.reader.cancel();
     };
   }, []);
+
+  useEffect(() => {
+    setVoiceActive(status === "playing" || status === "buffering");
+    return () => setVoiceActive(false);
+  }, [status]);
 
   const finish = useCallback((task: Task) => {
     task.stream.sealFrames();
