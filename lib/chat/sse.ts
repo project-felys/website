@@ -2,23 +2,6 @@ import { createParser } from "eventsource-parser";
 
 export interface LineStreamResult {
   line: string;
-  /** Absent when the server streamed no logprobs for this line. */
-  perplexity?: number;
-}
-
-/**
- * Geometric mean perplexity over the tokens that actually carried a logprob.
- *
- * Returns `undefined` — not 0 — when a line has none. A logprob of 0 means the
- * model was certain, so folding "no data" into 0 would claim maximum confidence
- * and pin every line to the same opacity. Callers treat a missing value as "no
- * signal" and render the line at full opacity.
- */
-function perplexityOf(
-  sumLogprobs: number,
-  numLogprobs: number,
-): number | undefined {
-  return numLogprobs > 0 ? Math.exp(-sumLogprobs / numLogprobs) : undefined;
 }
 
 export async function* sseToLineStream(
@@ -34,23 +17,13 @@ export async function* sseToLineStream(
   const decoder = new TextDecoder();
 
   let lineBuffer = "";
-  let currentLineSumLogprobs = 0;
-  // Counts only the tokens that carried a logprob, so a partially reported line
-  // is averaged over real samples instead of being diluted towards "certain".
-  let currentLineNumLogprobs = 0;
 
   const pendingItems: LineStreamResult[] = [];
   let isFinished = false;
 
   const flushLine = () => {
-    pendingItems.push({
-      line: lineBuffer,
-      perplexity: perplexityOf(currentLineSumLogprobs, currentLineNumLogprobs),
-    });
-
+    pendingItems.push({ line: lineBuffer });
     lineBuffer = "";
-    currentLineSumLogprobs = 0;
-    currentLineNumLogprobs = 0;
   };
 
   const parser = createParser({
@@ -67,23 +40,12 @@ export async function* sseToLineStream(
         const content = choice0?.delta?.content;
         if (typeof content !== "string") return;
 
-        // Keep `undefined` as "the server reported nothing"; only a real number
-        // is a confidence signal.
-        const logprob = choice0?.logprobs?.content?.[0]?.logprob;
-        const hasLogprob = typeof logprob === "number";
-
-        // One delta can carry several newlines, or text and a newline together,
-        // so split instead of comparing the whole delta against "\n".
         content.split("\n").forEach((part, index) => {
           if (index > 0) {
             flushLine();
           }
           if (part) {
             lineBuffer += part;
-            if (hasLogprob) {
-              currentLineSumLogprobs += logprob;
-              currentLineNumLogprobs += 1;
-            }
           }
         });
       } catch {
@@ -112,10 +74,7 @@ export async function* sseToLineStream(
     }
 
     if (lineBuffer) {
-      yield {
-        line: lineBuffer,
-        perplexity: perplexityOf(currentLineSumLogprobs, currentLineNumLogprobs),
-      };
+      yield { line: lineBuffer };
     }
   } finally {
     try {

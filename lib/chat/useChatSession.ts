@@ -77,7 +77,6 @@ export function useChatSession(text: ChatText) {
       messagesRef.current = messagesRef.current.appended(
         "assistant",
         value.line,
-        value.perplexity,
       );
       setMessages(messagesRef.current);
       cue(text.cyreneName, value.line);

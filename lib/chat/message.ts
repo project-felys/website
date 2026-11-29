@@ -8,7 +8,6 @@ export type ChatMessage = {
 export type DisplayMessage = {
   role: Role;
   line: string;
-  perplexity?: number;
 };
 
 /**
@@ -46,11 +45,10 @@ export class Message {
    * user input can span several lines and is split the same way as the prompt
    * lines, keeping the per-line display uniform.
    */
-  appended(role: Role, line: string, perplexity?: number): Message {
+  appended(role: Role, line: string): Message {
     const added = line.split("\n").map((part) => ({
       role,
       line: part,
-      perplexity,
     }));
     return new Message(this.systemPrompt, [...this.conversation, ...added]);
   }
@@ -85,16 +83,3 @@ export class Message {
   }
 }
 
-export function perplexityToOpacity(x: number): number {
-  if (x < 0.5) {
-    return 0;
-  } else if (x < 1.5) {
-    return x - 0.5;
-  } else if (x < 4) {
-    return 1;
-  } else if (x < 10) {
-    return (10 - x) / 6;
-  } else {
-    return 0;
-  }
-}

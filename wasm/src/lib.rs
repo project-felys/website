@@ -1,11 +1,11 @@
-use felys::{III, Object, PhiLia093};
+use felys::{III, Object, RsPegen};
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
 pub fn compile(code: &str, o: usize) -> Result<Vec<u8>, String> {
     let mut buf = Vec::new();
-    PhiLia093::from(code.to_string())
+    RsPegen::from(code.to_string())
         .parse()?
         .desugar()?
         .codegen(o)?

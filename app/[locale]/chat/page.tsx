@@ -6,7 +6,7 @@ import { InfinityIcon } from "@/components/icons";
 import { useConfig } from "@/lib/config/configProvider";
 import BackgroundImage from "@/components/backgroundImage";
 import { useChatSession } from "@/lib/chat/useChatSession";
-import { perplexityToOpacity, type Role } from "@/lib/chat/message";
+import type { Role } from "@/lib/chat/message";
 
 export default function Chat() {
   const config = useConfig();
@@ -106,13 +106,7 @@ export default function Chat() {
                   {roleToName(msg.role)}
                 </div>
                 <div className="w-0.5 h-full mx-2 shrink-0 bg-neutral-100" />
-                <div
-                  className="flex-1 min-w-0 whitespace-pre-wrap"
-                  style={{
-                    opacity:
-                      0.5 + 0.5 * perplexityToOpacity(msg.perplexity ?? 2),
-                  }}
-                >
+                <div className="flex-1 min-w-0 whitespace-pre-wrap">
                   {msg.line}
                 </div>
               </li>
